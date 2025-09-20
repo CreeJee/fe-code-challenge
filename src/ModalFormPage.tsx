@@ -6,23 +6,24 @@ import {
   type ComponentProps,
   type FC,
   useId,
+  useCallback,
 } from "react";
 import "./Modal.css";
 import { longText } from "./etc/longtext";
 import clsx from "clsx";
 import { tabbable } from "tabbable";
 import { Portal } from "./utils/Portal";
-import { FocusTrap } from "focus-trap-react";
+import { FocusScope } from "react-aria";
 
 type AllyOverlayControllerProps<
   T,
   TriggerEl extends HTMLElement
 > = ComponentProps<OverlayAsyncControllerComponent<T>> & {
-  triggerRef: React.Ref<TriggerEl>;
+  triggerRef: React.RefObject<TriggerEl>;
 };
 
 const useOverlay = <TriggerElement extends HTMLElement>() => {
-  const triggerRef = useRef<TriggerElement>(null);
+  const triggerRef = useRef<TriggerElement | null>(null);
   const [isOpen, setIsOpen] = useState(false);
   return {
     triggerRef,
@@ -32,12 +33,18 @@ const useOverlay = <TriggerElement extends HTMLElement>() => {
     } as const,
     openAsync: <T,>(
       controller: FC<AllyOverlayControllerProps<T, TriggerElement>>
-    ) =>
-      overlay.openAsync<T>((overlayController) => {
-        setIsOpen(true);
+    ) => {
+      const overridedController: OverlayAsyncControllerComponent<T> = (
+        overlayController
+      ) => {
+        // biome-ignore lint/correctness/useHookAtTopLevel: Controller는 컴포넌트가 맞음
+        // useEffect(() => {
+        //   setIsOpen(overlayController.isOpen);
+        // }, [overlayController.isOpen]);
+
         return controller({
           ...overlayController,
-          triggerRef,
+          triggerRef: triggerRef as React.RefObject<TriggerElement>,
           close(param) {
             setIsOpen(false);
             overlayController.close(param);
@@ -45,12 +52,11 @@ const useOverlay = <TriggerElement extends HTMLElement>() => {
           unmount() {
             setIsOpen(false);
             overlayController.unmount();
-            requestAnimationFrame(() => {
-              triggerRef.current?.focus();
-            });
           },
         });
-      }),
+      };
+      return overlay.openAsync<T>(overridedController);
+    },
   };
 };
 
@@ -63,13 +69,14 @@ const ModalFormPage = () => {
       type="button"
       onClick={async () => {
         const data = await openAsync<ModalData>(
-          ({ isOpen, close, unmount }) => (
+          ({ isOpen, close, unmount, triggerRef }) => (
             <Modal
               isOpen={isOpen}
               onSubmit={close}
               unmount={unmount}
               title="Modal"
               description="description"
+              triggerRef={triggerRef}
             />
           )
         );
@@ -87,6 +94,7 @@ type ModalProps = {
   unmount: () => void;
   title: string;
   description: string;
+  triggerRef: React.RefObject<HTMLElement>;
 };
 
 type ModalData = {
@@ -102,7 +110,7 @@ const Modal = ({
 }: ModalProps) => {
   const contentRef = useRef<HTMLDivElement>(null);
 
-  const afterUnmount = () => {
+  const afterUnmount = useCallback(() => {
     window.requestAnimationFrame(() => {
       Promise.allSettled(
         contentRef.current
@@ -110,7 +118,14 @@ const Modal = ({
           .map((animation) => animation.finished) ?? []
       ).then(unmount);
     });
-  };
+  }, [unmount]);
+
+  const handleClose = useCallback(() => {
+    onSubmit(null);
+    afterUnmount();
+  }, [onSubmit, afterUnmount]);
+
+  //autofocus
   useEffect(() => {
     const contentElement = contentRef.current;
     if (isOpen && contentElement) {
@@ -118,98 +133,74 @@ const Modal = ({
     }
   }, [isOpen]);
 
-  const handleClose = () => {
-    onSubmit(null);
-    afterUnmount();
-  };
-
+  ///escape
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         onSubmit(null);
+        afterUnmount();
       }
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => {
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [onSubmit]);
-
+  }, [onSubmit, afterUnmount]);
   const idInput = useId();
   return (
     <Portal>
-      <FocusTrap>
-        <Escapable onEscape={handleClose}>
-          <div
-            className={`dimm ${isOpen ? "fade-in" : "fade-out"}`}
-            aria-hidden="true"
-            onClick={handleClose}
-          />
-          <div
-            ref={contentRef}
-            className={clsx("modal-dialog", isOpen ? "slide-in" : "slide-out")}
-            aria-hidden={!isOpen}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby={title}
-            aria-describedby={description}
+      <div
+        className={`dimm ${isOpen ? "fade-in" : "fade-out"}`}
+        aria-hidden="true"
+        onClick={handleClose}
+      />
+      <FocusScope autoFocus contain restoreFocus>
+        <div
+          ref={contentRef}
+          className={clsx("modal-dialog", isOpen ? "slide-in" : "slide-out")}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={title}
+          aria-describedby={description}
+        >
+          <h1>{title}</h1>
+          <h3>{description}</h3>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const formData = new FormData(e.currentTarget);
+              const data = Object.fromEntries(formData);
+              onSubmit({ input: data.input as string });
+              afterUnmount();
+            }}
           >
-            <h1>{title}</h1>
-            <h3>{description}</h3>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const formData = new FormData(e.currentTarget);
-                const data = Object.fromEntries(formData);
-                onSubmit({ input: data.input as string });
-              }}
-            >
-              <section className="modal-content">
-                <section>
-                  <label htmlFor={idInput}>text:</label>
-                  <input
-                    name="input"
-                    required
-                    type="text"
-                    placeholder="내용"
-                    id={idInput}
-                  />
-                </section>
-                <section className="long-text">{longText}</section>
+            <section className="modal-content">
+              <section>
+                <label htmlFor={idInput}>text:</label>
+                <input
+                  name="input"
+                  required
+                  type="text"
+                  placeholder="내용"
+                  id={idInput}
+                />
               </section>
-              <section className="footer">
-                <button type="button" onClick={handleClose}>
-                  Close
-                </button>
-                <button type="submit">Submit</button>
-              </section>
-            </form>
-          </div>
-        </Escapable>
-      </FocusTrap>
+              <textarea
+                className="long-text"
+                defaultValue={longText}
+                disabled
+              />
+            </section>
+            <section className="footer">
+              <button type="button" onClick={handleClose}>
+                Close
+              </button>
+              <button type="submit">Submit</button>
+            </section>
+          </form>
+        </div>
+      </FocusScope>
     </Portal>
   );
 };
 export default ModalFormPage;
-
-const Escapable = ({
-  children,
-  onEscape,
-}: {
-  children: React.ReactNode;
-  onEscape: () => void;
-}) => {
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onEscape();
-      }
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [onEscape]);
-
-  return children;
-};

@@ -9,10 +9,10 @@
   },
   "dependencies": {
     "clsx": "^2.1.1",
-    "focus-trap-react": "^11.0.4",
     "modern-normalize": "^3.0.1",
     "overlay-kit": "^1.8.5",
     "react": "^19.1.1",
+    "react-aria": "^3.43.2",
     "react-dom": "^19.1.1",
     "react-hook-form": "^7.63.0",
     "tabbable": "^6.2.0"
