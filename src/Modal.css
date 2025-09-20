@@ -22,7 +22,9 @@
 }
 
 .long-text {
-  max-height: 300px;
+  width: 100%;
+  height: 300px;
+  resize: vertical;
   overflow-y: auto;
 }
 
